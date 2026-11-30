@@ -17,14 +17,28 @@ Search any of **217 chemicals and elements** by name, CAS number, or chemical cl
 - **CSCP product counts** — number of cosmetic products reporting each chemical to the California Safe Cosmetics Program
 - **System dark mode** — automatically follows OS light/dark preference
 - **Related chemicals** — clickable navigation between parent, child, and related entries
+- **3D molecular structures** — rotating ball-and-stick models for 89 entries (drag or arrow keys to turn); group entries show a labeled example molecule and plastics show a short chain segment
+- **Chemical of the Day** (`daily.html`) — an ambient second-screen page that features one chemical per day with rotating info cards
 
 ## Repository structure
 
 ```
-index.html      — The UI application (~70KB). Loads chemicals.js, renders the interface.
-chemicals.js    — The chemical database (~580KB). All 217 entries + alias lookup table.
-README.md       — This file.
+index.html        — Page shell: styles plus the script tags below. No app logic lives here.
+app.js            — The Explorer app, compiled from src/app.jsx. Do not edit by hand.
+src/app.jsx       — The Explorer app source (React/JSX). Edit this, then rebuild app.js.
+chemicals.js      — The chemical database (~580KB). All 217 entries + alias lookup table.
+map-data.js       — US state and EU country outlines for the legislation maps.
+molecule3d.js     — The 3D molecule renderer (plain JS), shared by index.html and daily.html.
+molecules3d.js    — 3D coordinates for 89 entries, keyed by chemicals.js key. Generated; do not edit by hand.
+daily.html        — Chemical of the Day page.
+daily-rotation.js — The Chemical of the Day order (a hand-edited list of chemicals.js keys).
+daily-states.js   — Simplified US outlines used by daily.html.
+tools/build/      — Build script that compiles src/app.jsx into app.js.
+tools/molecules/  — molecules3d.json (SMILES per entry) and the script that generates molecules3d.js.
+README.md         — This file.
 ```
+
+Load order in index.html matters: React, ReactDOM, chemicals.js, map-data.js, molecules3d.js, molecule3d.js, then app.js.
 
 **The data and the UI are intentionally separated.** `chemicals.js` is a standalone JavaScript file that exposes `window.CURATED_DB` and `window.ALIASES`. It can be loaded by any future web application, exported to JSON, or migrated to a database without touching the UI code.
 
@@ -63,13 +77,23 @@ README.md       — This file.
 
 ## Deployment
 
-**GitHub Pages** — single directory deployment, no build step required.
+**GitHub Pages** serves the repository root from `main`. The live site is `https://dan-pnw.github.io/Toxic-Chemical-Explorer/` (the repository part of the address is case-sensitive). Chemical of the Day is at `.../Toxic-Chemical-Explorer/daily`.
 
-1. Go to repository **Settings → Pages**
-2. Source: Deploy from a branch → main → / (root)
-3. Save — site deploys at `https://[username].github.io/toxic-chemical-explorer/`
+All the files listed above sit in the repository root and must stay together. Upload the generated files (`app.js`, `molecules3d.js`), not just their sources.
 
-Both `index.html` and `chemicals.js` must be in the same directory for the browser to load the data file.
+## Changing the app
+
+The browser runs `app.js`, which is compiled from `src/app.jsx`. There is no longer an in-browser JSX compiler, so the old ~50,000-character size limit on the app code is gone.
+
+1. Edit `src/app.jsx`.
+2. In `tools/build`, run `npm install` once, then `node build-app.mjs`. It writes `app.js` and checks that the data files still parse.
+3. Upload `src/app.jsx` and `app.js` together.
+
+Changes to `chemicals.js` don't need a rebuild.
+
+## 3D structures
+
+`tools/molecules/molecules3d.json` lists one SMILES string per entry, with a `kind` of compound, example (a labeled stand-in for a group entry), ion, or segment (a short polymer chain), plus an optional caption in `rep`. To add or change one, edit that file, then in `tools/molecules` run `npm install` once and `node build-molecules3d.mjs`. The script checks every compound and example against the formula in `chemicals.js` (or its `expect` value) and reports mismatches before you upload `molecules3d.js`. Entries without a 3D model keep the older 2D sketch.
 
 ## Updating the database
 
@@ -115,9 +139,8 @@ The database lives in `chemicals.js`. Each chemical entry follows this schema:
 
 ## Tech stack
 
-- React 18.2.0 (CDN, no build step)
-- Babel standalone 7.23.9 (in-browser JSX transform)
+- React 18.2.0 (CDN)
+- JSX precompiled with Babel (`tools/build`); Node.js is only needed when changing `src/app.jsx` or the 3D data
+- OpenChemLib (`tools/molecules`) to generate 3D coordinates; nothing chemistry-related loads in the browser
 - IBM Plex font family (Google Fonts)
 - GitHub Pages (static hosting)
-
-No build system, no Node.js required, no package.json. The entire application is two files.

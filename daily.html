@@ -6,11 +6,11 @@
   Files (all in the repo root):
     daily.html          this page
     chemicals.js        the Explorer database; names, hazards, products, legislation and alternatives come from here
-    daily-rotation.js   the rotation order and which database entry each day uses
-    daily-molecules.js  precomputed 3D coordinates for each molecule
+    daily-rotation.js   the rotation order: a list of chemicals.js keys (edit by hand)
+    molecules3d.js      3D coordinates, shared with the Explorer (built by tools/molecules)
+    molecule3d.js       the 3D renderer, shared with the Explorer
     daily-states.js     US state outlines for the map
-  To change the rotation: edit tools/daily/rotation.json, then in tools/daily run
-  `npm install` once and `node build-molecules.mjs`. It rewrites daily-rotation.js and daily-molecules.js.
+  To change the rotation: edit daily-rotation.js. Any key that has a 3D model in molecules3d.js works.
   Pin a chemical with #id in the URL (e.g. daily.html#pfas). Arrow keys browse.
 -->
 <meta charset="utf-8">
@@ -20,7 +20,7 @@
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
 /* Chemical of the Day: ambient companion to the Toxic Chemical Explorer.
-   Reads chemicals.js (same repo) for everything except 3D coordinates (daily-molecules.js)
+   Reads chemicals.js (same repo) for everything except 3D models (molecules3d.js + molecule3d.js)
    and state outlines (daily-states.js). One chemical per day; info cards rotate. */
 :root{color-scheme:light dark;
  --bg:light-dark(#f3f5f4,#0e1316);--panel:light-dark(#ffffff,#151c20);--ink:light-dark(#142026,#e6ecee);
@@ -121,14 +121,15 @@ p.desc{margin:0 0 14px;max-width:62ch}
 </div>
 
 <script src="chemicals.js"></script>
-<script src="daily-molecules.js"></script>
+<script src="molecules3d.js"></script>
+<script src="molecule3d.js"></script>
 <script src="daily-states.js"></script>
 <script src="daily-rotation.js"></script>
 <script>
 {
 const CARD_SECONDS=75;
-const DB=window.CURATED_DB||{},AL=window.ALIASES||{},MOL=window.DAILY_MOLECULES||{},STATES=window.DAILY_STATES||{};
-const ROT=(window.DAILY_ROTATION||[]).filter(r=>MOL[r.id]);
+const DB=window.CURATED_DB||{},AL=window.ALIASES||{},MOL=window.MOLECULES_3D||{},STATES=window.DAILY_STATES||{};
+const ROT=(window.DAILY_ROTATION||[]).map(k=>typeof k==='string'?{id:k.replace(/[^a-z0-9]+/gi,'-').toLowerCase(),db:k}:k).filter(r=>MOL[r.db]&&DB[r.db]);
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const NAME2AB=Object.fromEntries(Object.entries(STATES).map(([ab,s])=>[s.n.toLowerCase(),ab]));
@@ -147,43 +148,11 @@ const ANCHOR=Date.UTC(2026,10,30)/864e5; /* Nov 30, 2026 = first chemical in the
 const dayNum=d=>Math.round(Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())/864e5-ANCHOR);
 const todayIdx=d=>((dayNum(d)%ROT.length)+ROT.length)%ROT.length;
 let idx=0,pinned=false;
-function fromHash(){const h=location.hash.slice(1);const i=ROT.findIndex(r=>r.id===h);if(i>=0){idx=i;pinned=true}else{idx=todayIdx(new Date());pinned=false}}
+function fromHash(){const h=decodeURIComponent(location.hash.slice(1)).toLowerCase();const al=AL[h]||AL[h.replace(/-/g,' ')];const i=ROT.findIndex(r=>r.id===h||r.db===h||(al&&r.db===al));if(i>=0){idx=i;pinned=true}else{idx=todayIdx(new Date());pinned=false}}
 
-/* ---------- molecule renderer ---------- */
-const cv=$('cv'),ctx=cv.getContext('2d');let W=0,H=0,mol=null,ang=0,last=performance.now();
+/* ---------- 3D molecule (shared renderer in molecule3d.js) ---------- */
+const view=window.Molecule3D?window.Molecule3D.mount($('cv'),null,{interactive:true}):{setData(){}};
 const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
-const dark=()=>{const t=document.documentElement.dataset.theme;return t?t==='dark':matchMedia('(prefers-color-scheme: dark)').matches};
-const EL={C:['#4a5258','#a7b0b5',.42],H:['#c9d0d4','#e9eef0',.27],O:['#e0443a','#ff6b5e',.38],N:['#2f6fe0','#6a9dff',.38],F:['#5fb85f','#93e493',.34],Cl:['#2ea84a','#4fd16c',.44],Br:['#9a3f2a','#d0694f',.48],S:['#d4a417','#f5cd4f',.46],P:['#e07a1f','#ffa24d',.46],I:['#7b3fb0','#a974dd',.52],Hg:['#9aa0a8','#c9ced4',.5]};
-function setMol(m){if(!m){mol=null;return}const a=m.atoms;let cx=0,cy=0,cz=0;for(const p of a){cx+=p[1];cy+=p[2];cz+=p[3]}cx/=a.length;cy/=a.length;cz/=a.length;
- let R=0;const atoms=a.map(p=>{const v=[p[1]-cx,p[2]-cy,p[3]-cz];R=Math.max(R,Math.hypot(...v));return{el:p[0],v,q:p[4]}});
- mol={atoms,bonds:m.bonds,R:Math.max(R,1.2)}}
-function size(){const r=cv.getBoundingClientRect(),d=devicePixelRatio||1;W=r.width;H=r.height;cv.width=W*d;cv.height=H*d;ctx.setTransform(d,0,0,d,0,0)}
-new ResizeObserver(size).observe(cv);
-function shade(hex,k){const n=parseInt(hex.slice(1),16),f=v=>Math.max(0,Math.min(255,Math.round(v*k)));return`rgb(${f(n>>16)},${f(n>>8&255)},${f(n&255)})`}
-function frame(now){
- const dt=Math.min(.1,(now-last)/1000);last=now;if(!reduce)ang+=dt*.22;
- ctx.clearRect(0,0,W,H);
- if(mol&&W>0){
-  const dk=dark(),tilt=.35+(reduce?0:Math.sin(now/7000)*.12),cA=Math.cos(ang),sA=Math.sin(ang),cT=Math.cos(tilt),sT=Math.sin(tilt);
-  const sc=Math.min(Math.min(W*.9,H-40)*.46/mol.R,Math.min(W,H)/8),ox=W/2,oy=(H-24)/2+8,cam=mol.R*4;
-  const P=mol.atoms.map(a=>{let[x,y,z]=a.v;const x1=x*cA+z*sA,z1=-x*sA+z*cA;const y1=y*cT-z1*sT,z2=y*sT+z1*cT;const s=cam/(cam-z2);return{x:ox+x1*sc*s,y:oy-y1*sc*s,z:z2,s,a}});
-  const items=[];
-  for(const b of mol.bonds){const p=P[b[0]],q=P[b[1]];items.push({z:(p.z+q.z)/2-.01,t:'b',p,q,o:b[2]})}
-  for(const p of P)items.push({z:p.z,t:'a',p});
-  items.sort((u,v)=>u.z-v.z);
-  const bondCol=dk?'#7d898f':'#8a959b';
-  for(const it of items){const depth=.6+.4*((it.z/mol.R)+1)/2;
-   if(it.t==='b'){const{p,q,o}=it,dx=q.x-p.x,dy=q.y-p.y,L=Math.hypot(dx,dy)||1,nx=-dy/L,ny=dx/L,w=Math.max(1.5,sc*.11);
-    ctx.strokeStyle=shade(bondCol.length===7?bondCol:'#7d898f',depth*1.1);ctx.lineCap='round';
-    const line=(off,lw,dash)=>{ctx.setLineDash(dash||[]);ctx.lineWidth=lw;ctx.beginPath();ctx.moveTo(p.x+nx*off,p.y+ny*off);ctx.lineTo(q.x+nx*off,q.y+ny*off);ctx.stroke()};
-    if(o===2){line(-w*.75,w*.7);line(w*.75,w*.7)}else if(o===3){line(0,w*.55);line(-w*1.1,w*.55);line(w*1.1,w*.55)}
-    else if(o===1.5){line(0,w);line(w*1.3,w*.45,[w,w*1.2])}else line(0,w);ctx.setLineDash([])}
-   else{const{p}=it,e=EL[p.a.el]||['#888','#bbb',.42],col=dk?e[1]:e[0],r=Math.max(2,e[2]*sc*p.s);
-    const g=ctx.createRadialGradient(p.x-r*.35,p.y-r*.35,r*.1,p.x,p.y,r);g.addColorStop(0,shade(col,1.35*depth));g.addColorStop(.7,shade(col,depth));g.addColorStop(1,shade(col,.55*depth));
-    ctx.fillStyle=g;ctx.beginPath();ctx.arc(p.x,p.y,r,0,6.2832);ctx.fill();
-    if(p.a.el==='H'&&!dk){ctx.strokeStyle='rgba(0,0,0,.18)';ctx.lineWidth=1;ctx.stroke()}}}}
- requestAnimationFrame(frame)}
-requestAnimationFrame(frame);
 
 /* ---------- cards ---------- */
 let cards=[],ci=0,cardTimer=null,tickTimer=null,paused=false;
@@ -228,18 +197,18 @@ document.documentElement.style.setProperty('--dur',CARD_SECONDS+'s');
 
 /* ---------- render a chemical ---------- */
 function render(){
- const r=ROT[idx],c=lookup(r),m=MOL[r.id];setMol(m);
- $('name').textContent=c?.name||r.name;
+ const r=ROT[idx],c=lookup(r),m=MOL[r.db];view.setData(m);
+ $('name').textContent=c?.name||r.name||r.db;
  const aka=(c?.aka||[]).filter(a=>a&&a.toLowerCase()!==(c?.name||'').toLowerCase()).slice(0,4);$('aka').textContent=aka.length?'Also: '+aka.join(', '):'';
  const f=[];if(c?.cas)f.push(`CAS <span class="mono">${esc(c.cas)}</span>`);f.push(`<span class="mono">${esc(sub(m.formula))}</span>`);if(c?.chemClass?.name)f.push(esc(c.chemClass.name));
  $('facts').innerHTML=f.map(x=>`<span>${x}</span>`).join('');
  const b=[];if(c?.spwa)b.push(`<span class="badge wa">WA Safer Products</span>`);if(c?.tfca)b.push(`<span class="badge wa">WA Toxic-Free Cosmetics Act</span>`);if(c?.waPBT)b.push(`<span class="badge wa">WA PBT list</span>`);
  if(c?.gs?.bm){const bm=String(c.gs.bm);b.push(`<span class="badge ${/1/.test(bm)?'gs1':/2/.test(bm)?'gs2':''}">GreenScreen ${esc(c.gs.label||('BM-'+bm))}</span>`)}
  $('badges').innerHTML=b.join('');
- $('rep').textContent=r.rep||'';
+ $('rep').textContent=(m&&m.rep)||r.rep||'';
  cards=buildCards(c);showCard(0);
- const nx=ROT[(idx+1)%ROT.length];$('next').textContent=pinned?`Browsing ${idx+1} of ${ROT.length}. Clear the address hash to return to today.`:`Today is ${idx+1} of ${ROT.length} · Tomorrow: ${nx.name}`;
- document.title=`${c?.name||r.name} · Chemical of the Day`}
+ const nx=ROT[(idx+1)%ROT.length];$('next').textContent=pinned?`Browsing ${idx+1} of ${ROT.length}. Clear the address hash to return to today.`:`Today is ${idx+1} of ${ROT.length} · Tomorrow: ${DB[nx.db]?.name||nx.db}`;
+ document.title=`${c?.name||r.db} · Chemical of the Day`}
 function go(d){idx=(idx+d+ROT.length)%ROT.length;pinned=true;history.replaceState(null,'','#'+ROT[idx].id);render()}
 $('prev').addEventListener('click',()=>go(-1));$('fwd').addEventListener('click',()=>go(1));
 $('pause').addEventListener('click',e=>{paused=!paused;e.currentTarget.setAttribute('aria-pressed',paused);e.currentTarget.textContent=paused?'Resume cards':'Pause cards';$('app').classList.toggle('paused',paused);
